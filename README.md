@@ -65,6 +65,20 @@ only when the file is actually modified. Every read the app itself makes is also
   `src/main/basket/basket.ts` (archive staging) may create files.
 - The renderer runs sandboxed with context isolation and no Node access.
 
+## Tracking progress
+
+Tick **"I've dealt with this"** in the details panel when you have handled an item, whether you
+deleted it, uninstalled it, archived it or decided to keep it. Marking an item doesn't change
+anything on disk; it records the item's size at that moment.
+
+- **Hide resolved** (in the filter bar, on by default) leaves resolved items out of sizes and
+  rankings straight away, so folder totals show what is still left to do.
+- **Progress tab:** each resolved item stays *pending* until a scan runs after you marked it. That
+  scan shows it as **removed** (all of it freed), **reduced**, or **kept** (nothing freed). A
+  resolved folder and items inside it count once.
+- **Free-space history:** every scan records the drive's free space, so the Progress tab also
+  shows the overall trend.
+
 ## Archive basket
 
 Add files or folders to the basket, then build a staging folder. The staging folder mirrors the

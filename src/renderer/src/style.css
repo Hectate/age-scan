@@ -168,6 +168,10 @@ input[type='range'] {
 .grid-row.sel {
   background: #23344d;
 }
+.resolved {
+  color: var(--good);
+  font-size: 11px;
+}
 .grid-row.kept {
   opacity: 0.55;
 }
@@ -313,4 +317,8 @@ table.list tr.sel td {
 }
 button.primary .muted {
   color: #dce9fb;
+}
+.saved {
+  color: var(--good);
+  cursor: pointer;
 }

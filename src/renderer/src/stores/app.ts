@@ -3,7 +3,7 @@ import { ref, shallowRef } from 'vue'
 import type { Summary } from '../../../preload/index'
 import { DEFAULT_SETTINGS, EMPTY_FILTER, type Filter, type RankSettings, type ScanProgress } from '../../../shared/types'
 
-export type Tab = 'scan' | 'tree' | 'top' | 'programs' | 'dupes' | 'basket' | 'settings'
+export type Tab = 'scan' | 'tree' | 'top' | 'programs' | 'dupes' | 'basket' | 'progress' | 'settings'
 
 export const useApp = defineStore('app', () => {
   const tab = ref<Tab>('tree')

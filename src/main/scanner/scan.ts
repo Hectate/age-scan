@@ -1,5 +1,6 @@
 // Synchronous scan core: walks a directory tree with FindFirstFileExW and writes the result into the DB.
 // Used by the worker thread (app) and the CLI. Never opens or modifies files.
+import fs from 'node:fs'
 import { listDir, ATTR, PLACEHOLDER_MASK } from './win32'
 import { type Db, entryId, tx } from '../db/db'
 import { categorizeDir, categorizeFile, extOf, CAT_INDEX, CAT_BY_INDEX } from '../rank/categories'
@@ -322,9 +323,19 @@ export function runScan(db: Db, opts: ScanOptions): ScanResult {
       for (const [exe, t] of pf) insPf.run(scanId, exe, t)
     }
 
+    // drive free space at the end of the scan, for the Progress history
+    let free: number | null = null
+    let vol: number | null = null
+    try {
+      const st = fs.statfsSync(root.slice(0, 3))
+      free = st.bavail * st.bsize
+      vol = st.blocks * st.bsize
+    } catch {
+      /* not a drive-letter root */
+    }
     db.prepare(
-      'UPDATE scans SET finished_at = ?, entry_count = ?, file_count = ?, dir_count = ?, total_bytes = ?, denied_count = ? WHERE id = ?',
-    ).run(now(), n, files, dirs, bytes, denied, scanId)
+      'UPDATE scans SET finished_at = ?, entry_count = ?, file_count = ?, dir_count = ?, total_bytes = ?, denied_count = ?, free_bytes = ?, volume_bytes = ? WHERE id = ?',
+    ).run(now(), n, files, dirs, bytes, denied, free, vol, scanId)
   })
 
   pruneOldScans(db, root, scanId)
@@ -339,7 +350,7 @@ export function pruneOldScans(db: Db, root: string, keepId: number): void {
   for (const { id } of old) {
     tx(db, () => {
       for (const t of ['entries', 'scan_arrays', 'programs', 'prefetch']) db.prepare('DELETE FROM ' + t + ' WHERE scan_id = ?').run(id)
-      db.prepare('DELETE FROM scans WHERE id = ?').run(id)
+      // the scans row itself is kept (it is tiny) so the free-space history survives
     })
   }
 }

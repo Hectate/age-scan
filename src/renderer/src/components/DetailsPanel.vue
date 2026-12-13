@@ -35,6 +35,16 @@ async function annotate(status: 'keep' | 'reviewed' | null): Promise<void> {
   app.version++
 }
 
+async function toggleResolved(on: boolean): Promise<void> {
+  if (!d.value) return
+  const id = d.value.id
+  await api.resolve(id, on)
+  await app.loadSummary()
+  app.version++
+  // keep showing the item even though it may now be hidden from the tree
+  app.selected = id
+}
+
 async function preview(): Promise<void> {
   if (!d.value) return
   thumbState.value = 'loading'
@@ -95,6 +105,24 @@ function showInTree(): void {
       <button @click="api.reveal(d.id)">Reveal in Explorer</button>
       <button @click="api.copyPath(d.id)">Copy path</button>
       <button v-if="app.tab !== 'tree'" @click="showInTree">Show in tree</button>
+    </div>
+
+    <h4>Resolved</h4>
+    <label class="resolve" :class="{ on: !!d.resolution }">
+      <input type="checkbox" :checked="!!d.resolution" @change="toggleResolved(($event.target as HTMLInputElement).checked)" />
+      I've dealt with this
+    </label>
+    <div class="muted small">
+      <template v-if="d.resolution">
+        Resolved {{ date(d.resolution.resolvedAt) }} at {{ bytes(d.resolution.sizeAtResolve) }}.
+        <template v-if="d.resolution.status === 'pending'">The next scan will show how much space was freed.</template>
+        <template v-else-if="d.resolution.status === 'kept'">Still here at the same size (kept).</template>
+        <template v-else-if="d.resolution.status === 'reduced'">Reduced: {{ bytes(d.resolution.freed) }} freed.</template>
+      </template>
+      <template v-else>
+        Deleted, uninstalled, archived, or decided to keep: marking it removes it from the ranking now. The next scan
+        will show how much space it actually freed. Nothing is changed on disk.
+      </template>
     </div>
 
     <h4>Mark</h4>
@@ -190,6 +218,16 @@ textarea {
 }
 .dup span {
   flex: 1;
+}
+.resolve {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+.resolve.on {
+  color: var(--good);
 }
 .thumb {
   max-width: 100%;

@@ -66,6 +66,8 @@ export interface Filter {
   /** case-insensitive substring of file name */
   name: string
   hideKept: boolean
+  /** leave items marked resolved out of the ranking (default on) */
+  hideResolved: boolean
 }
 
 export const EMPTY_FILTER: Filter = {
@@ -76,6 +78,7 @@ export const EMPTY_FILTER: Filter = {
   maxIdleDays: 0,
   name: '',
   hideKept: false,
+  hideResolved: true,
 }
 
 export interface ScanInfo {
@@ -123,6 +126,7 @@ export interface TreeRow {
   hasChildren: boolean
   flags: number
   annotation: AnnotationStatus | null
+  resolved: boolean
 }
 
 export interface EntryDetails {
@@ -144,6 +148,7 @@ export interface EntryDetails {
   score: number
   annotation: AnnotationStatus | null
   note: string
+  resolution: Resolution | null
   program: ProgramInfo | null
   duplicates: string[]
   tips: string[]
@@ -195,3 +200,40 @@ export const FLAG = {
   HIDDEN: 8,
   SYSTEM: 16,
 } as const
+
+/**
+ * The user marked an item as dealt with (deleted, uninstalled, archived, or decided to keep).
+ * Its size at that moment is recorded; later scans show what actually happened.
+ */
+export interface Resolution {
+  path: string
+  resolvedAt: number
+  sizeAtResolve: number
+  filesAtResolve: number
+  category: Category
+  /** size in the loaded scan, or null when the loaded scan doesn't cover this path */
+  currentSize: number | null
+  /**
+   * pending:   no scan since it was resolved
+   * removed:   gone in a later scan (all of it freed)
+   * reduced:   smaller in a later scan
+   * kept:      same size or larger in a later scan (nothing freed)
+   * unknown:   the loaded scan is of a different drive/folder
+   */
+  status: 'pending' | 'removed' | 'reduced' | 'kept' | 'unknown'
+  freed: number
+  /** true when an ancestor folder is also resolved (not counted again in totals) */
+  nested: boolean
+}
+
+export interface ResolutionLedger {
+  items: Resolution[]
+  resolvedCount: number
+  /** bytes covered by resolved items when they were marked (nested items not double counted) */
+  resolvedBytes: number
+  /** bytes confirmed freed by a scan after resolving */
+  freedBytes: number
+  /** bytes still waiting for a rescan to confirm */
+  pendingBytes: number
+  freeHistory: { scanId: number; root: string; finishedAt: number; freeBytes: number; totalBytes: number }[]
+}

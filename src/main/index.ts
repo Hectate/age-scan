@@ -48,7 +48,14 @@ function send(channel: string, payload: unknown): void {
 }
 
 function listScans(): ReturnType<typeof scanRowToInfo>[] {
-  return (db.prepare('SELECT * FROM scans WHERE finished_at IS NOT NULL ORDER BY id DESC').all() as never[]).map(
+  // older scans of a root keep their row for the free-space history but have no data to open
+  return (
+    db
+      .prepare(
+        "SELECT * FROM scans s WHERE finished_at IS NOT NULL AND EXISTS (SELECT 1 FROM scan_arrays a WHERE a.scan_id = s.id AND a.name = 'parent') ORDER BY id DESC",
+      )
+      .all() as never[]
+  ).map(
     scanRowToInfo,
   )
 }
@@ -137,6 +144,7 @@ handle('index:summary', () => {
     extensions: ix.extensionSummary(),
     drives: drives(),
     prefetch: ix.lastRun.size > 0,
+    progress: (({ resolvedCount, resolvedBytes, freedBytes, pendingBytes }) => ({ resolvedCount, resolvedBytes, freedBytes, pendingBytes }))(ix.ledger()),
   }
 })
 handle('tree:children', (id: number) => requireIndex().children(id))
@@ -169,6 +177,19 @@ handle('entry:annotate', (id: number, status: AnnotationStatus | null, note: str
   ix.compute(settings, filter)
   return true
 })
+
+// ---- resolutions: database notes only, marking never touches the file ----
+handle('entry:resolve', (id: number, on: boolean) => {
+  requireIndex().setResolved(id, on)
+  return true
+})
+handle('resolutions:forget', (p: string) => {
+  db.prepare('DELETE FROM resolutions WHERE path = ?').run(p.toLowerCase())
+  index?.loadResolutions()
+  index?.compute(settings, filter)
+  return true
+})
+handle('resolutions:ledger', () => requireIndex().ledger())
 
 handle('entry:thumbnail', async (id: number) => thumbnail(requireIndex().path(id)))
 handle('path:thumbnail', async (p: string) => thumbnail(p))

@@ -11,6 +11,8 @@ import {
   type EntryDetails,
   type Filter,
   type ProgramInfo,
+  type Resolution,
+  type ResolutionLedger,
   type RankSettings,
   type ScanInfo,
   type TreeRow,
@@ -41,6 +43,7 @@ export function isFilterActive(f: Filter): boolean {
     f.name.trim() !== '' ||
     f.hideKept
   )
+  // hideResolved is handled in ScanIndex.compute: it only filters when something is resolved
 }
 
 interface Rollup {
@@ -76,6 +79,8 @@ export class ScanIndex {
   /** idx -> max lastRun of any exe beneath (dirs) */
   lastRunAgg = new Map<number, number>()
   annotations = new Map<number, { status: AnnotationStatus | null; note: string }>()
+  /** idx of items marked resolved that exist in this scan */
+  resolvedIdx = new Set<number>()
 
   settings: RankSettings = DEFAULT_SETTINGS
   filter: Filter = EMPTY_FILTER
@@ -110,6 +115,7 @@ export class ScanIndex {
 
     this.loadPrefetch()
     this.loadAnnotations()
+    this.loadResolutions()
   }
 
   static load(db: Db, scanId: number): ScanIndex {
@@ -153,6 +159,89 @@ export class ScanIndex {
     for (const r of rows) {
       const idx = this.findByPath(r.path)
       if (idx >= 0) this.annotations.set(idx, { status: r.status, note: r.note })
+    }
+  }
+
+  /** Map resolved paths onto this scan (called after every change to the resolutions table). */
+  loadResolutions(): void {
+    this.resolvedIdx.clear()
+    const rows = this.db.prepare('SELECT path FROM resolutions').all() as { path: string }[]
+    for (const r of rows) {
+      const idx = this.findByPath(r.path)
+      if (idx >= 0) this.resolvedIdx.add(idx)
+    }
+  }
+
+/** Mark or unmark an item as resolved. Writes a database row only; the file is never touched. */
+  setResolved(idx: number, on: boolean, now = Date.now()): void {
+    const p = this.path(idx)
+    if (on)
+      this.db
+        .prepare(
+          'INSERT OR REPLACE INTO resolutions (path, display_path, resolved_at, size_at_resolve, files_at_resolve, cat) VALUES (?,?,?,?,?,?)',
+        )
+        .run(p.toLowerCase(), p, now, this.size[idx], this.isDir[idx] ? this.base.files[idx] : 1, CAT_INDEX[this.displayCategory(idx, this.base)])
+    else this.db.prepare('DELETE FROM resolutions WHERE path = ?').run(p.toLowerCase())
+    this.loadResolutions()
+    this.compute(this.settings, this.filter)
+  }
+
+  /** Compare every resolution with this scan to see what actually happened. */
+  ledger(): ResolutionLedger {
+    const rows = this.db.prepare('SELECT * FROM resolutions ORDER BY resolved_at DESC').all() as {
+      path: string
+      display_path: string
+      resolved_at: number
+      size_at_resolve: number
+      files_at_resolve: number
+      cat: number
+    }[]
+    const scanTime = this.info.finishedAt ?? 0
+    const rootLower = this.info.root.toLowerCase()
+    const rootPrefix = rootLower.endsWith('\\') ? rootLower : rootLower + '\\'
+    const paths = new Set(rows.map((r) => r.path))
+    const isNested = (p: string): boolean => {
+      for (let i = p.lastIndexOf('\\'); i > 2; i = p.lastIndexOf('\\', i - 1)) if (paths.has(p.slice(0, i))) return true
+      return false
+    }
+    const items: Resolution[] = rows.map((r) => {
+      const covered = r.path === rootLower || r.path.startsWith(rootPrefix)
+      const idx = covered ? this.findByPath(r.path) : -1
+      const currentSize = covered ? (idx >= 0 ? this.size[idx] : 0) : null
+      let status: Resolution['status']
+      if (!covered) status = 'unknown'
+      else if (scanTime < r.resolved_at) status = 'pending'
+      else if (idx < 0 || currentSize === 0) status = 'removed'
+      else if (currentSize! < r.size_at_resolve) status = 'reduced'
+      else status = 'kept'
+      const freed = status === 'removed' || status === 'reduced' ? Math.max(0, r.size_at_resolve - (currentSize ?? 0)) : 0
+      return {
+        path: r.display_path,
+        resolvedAt: r.resolved_at,
+        sizeAtResolve: r.size_at_resolve,
+        filesAtResolve: r.files_at_resolve,
+        category: CAT_BY_INDEX[r.cat] ?? 'other',
+        currentSize,
+        status,
+        freed,
+        nested: isNested(r.path),
+      }
+    })
+    const top = items.filter((i) => !i.nested)
+    const history = (
+      this.db
+        .prepare(
+          'SELECT id, root, finished_at, free_bytes, volume_bytes FROM scans WHERE finished_at IS NOT NULL AND free_bytes IS NOT NULL ORDER BY finished_at',
+        )
+        .all() as { id: number; root: string; finished_at: number; free_bytes: number; volume_bytes: number }[]
+    ).map((h) => ({ scanId: h.id, root: h.root, finishedAt: h.finished_at, freeBytes: h.free_bytes, totalBytes: h.volume_bytes }))
+    return {
+      items,
+      resolvedCount: items.length,
+      resolvedBytes: top.reduce((a, i) => a + i.sizeAtResolve, 0),
+      freedBytes: top.reduce((a, i) => a + i.freed, 0),
+      pendingBytes: top.filter((i) => i.status === 'pending').reduce((a, i) => a + i.sizeAtResolve, 0),
+      freeHistory: history,
     }
   }
 
@@ -216,7 +305,8 @@ export class ScanIndex {
     this.settings = settings
     this.filter = filter
     this.base = this.rollup(settings, null)
-    this.view = isFilterActive(filter) ? this.rollup(settings, filter) : this.base
+    const active = isFilterActive(filter) || (filter.hideResolved && this.resolvedIdx.size > 0)
+    this.view = active ? this.rollup(settings, filter) : this.base
     this.computedAt = Date.now()
   }
 
@@ -238,6 +328,12 @@ export class ScanIndex {
       kept = new Uint8Array(n)
       for (const [idx, a] of this.annotations) if (a.status === 'keep') kept[idx] = 1
       for (let i = 1; i < n; i++) if (kept[this.parent[i]]) kept[i] = 1
+    }
+    let resolved: Uint8Array | null = null
+    if (f?.hideResolved && this.resolvedIdx.size) {
+      resolved = new Uint8Array(n)
+      for (const idx of this.resolvedIdx) resolved[idx] = 1
+      for (let i = 1; i < n; i++) if (resolved[this.parent[i]]) resolved[i] = 1
     }
     const extSet = f && f.exts.length ? new Set(f.exts.map((e) => this.extNames.indexOf(e)).filter((x) => x >= 0)) : null
     const catSet = f && f.categories.length ? new Set(f.categories.map((c) => CAT_INDEX[c])) : null
@@ -265,6 +361,7 @@ export class ScanIndex {
           else if (maxIdle && now - lu > maxIdle) ok = false
           else if (names && !names.has(i)) ok = false
           else if (kept && kept[i]) ok = false
+          else if (resolved && resolved[i]) ok = false
         }
         if (ok) {
           matched[i] = 1
@@ -333,6 +430,7 @@ export class ScanIndex {
       hasChildren: this.isDir[idx] === 1 && this.childCount[idx] > 0 && (!filtered || v.files[idx] > 0),
       flags: this.flags[idx],
       annotation: this.annotations.get(idx)?.status ?? null,
+      resolved: this.resolvedIdx.has(idx),
     }
   }
 
@@ -521,6 +619,7 @@ export class ScanIndex {
       score: this.base.score[idx],
       annotation: a?.status ?? null,
       note: a?.note ?? '',
+      resolution: this.resolvedIdx.has(idx) ? (this.ledger().items.find((r) => r.path.toLowerCase() === path.toLowerCase()) ?? null) : null,
       program: this.programFor(idx),
       duplicates: dups.map((d) => d.path),
       tips,

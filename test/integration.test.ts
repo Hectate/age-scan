@@ -150,8 +150,12 @@ describe('first-seen access time', () => {
     const ix3 = ScanIndex.load(db, s3.scanId)
     expect(ix3.batime[ix3.findByPath(p)]).toBeGreaterThan(firstSeen + 1000)
 
-    // older scans of the same root were pruned (database rows only)
-    const n = (db.prepare('SELECT COUNT(*) c FROM scans WHERE root = ?').get(ix3.info.root) as { c: number }).c
+    // older scans of the same root were pruned (database rows only); their scans row stays for history
+    const n = (
+      db
+        .prepare("SELECT COUNT(*) c FROM scans s WHERE root = ? AND EXISTS (SELECT 1 FROM scan_arrays a WHERE a.scan_id = s.id)")
+        .get(ix3.info.root) as { c: number }
+    ).c
     expect(n).toBe(1)
   })
 })
@@ -204,5 +208,56 @@ describe('archive basket staging', () => {
     // running into an existing folder refuses to overwrite the manifest and skips existing links
     await expect(buildStaging(db, staging, { hashes: false })).rejects.toThrow()
     expect(fs.statSync(orig).nlink).toBe(2)
+  })
+})
+
+describe('resolved items', () => {
+  it('leave the ranking at once, then a rescan shows what was freed', async () => {
+    const s1 = runScan(db, { root, ...scanOpts })
+    const ix = ScanIndex.load(db, s1.scanId)
+    ix.compute(DEFAULT_SETTINGS, EMPTY_FILTER)
+    const code = ix.findByPath(path.join(root, 'code'))
+    const mainTs = ix.findByPath(path.join(root, 'code', 'proj', 'src', 'main.ts'))
+    const bjpg = ix.findByPath(path.join(root, 'Pictures', 'b.jpg'))
+    const codeSize = ix.size[code]
+    const total = ix.size[0]
+    expect(codeSize).toBeGreaterThan(80_000)
+
+    await new Promise((r) => setTimeout(r, 5)) // resolved strictly after the scan finished
+    ix.setResolved(code, true)
+    ix.setResolved(mainTs, true) // nested inside code: must not be counted twice
+    ix.setResolved(bjpg, true) // will be kept
+
+    // hidden from the ranking right away (hideResolved is on by default)
+    expect(ix.view.size[0]).toBe(total - codeSize - 300_000)
+    expect(ix.children(0).rows.map((r) => r.name)).not.toContain('code')
+    expect(ix.details(bjpg).resolution?.status).toBe('pending')
+
+    let l = ix.ledger()
+    expect(l.resolvedCount).toBe(3)
+    expect(l.resolvedBytes).toBe(codeSize + 300_000)
+    expect(l.pendingBytes).toBe(codeSize + 300_000)
+    expect(l.freedBytes).toBe(0)
+    expect(l.items.find((i) => i.path.endsWith('main.ts'))!.nested).toBe(true)
+
+    // the user deletes the folder outside the app (the test does it here), then rescans
+    fs.rmSync(path.join(root, 'code'), { recursive: true, force: true })
+    const s2 = runScan(db, { root, ...scanOpts })
+    const ix2 = ScanIndex.load(db, s2.scanId)
+    ix2.compute(DEFAULT_SETTINGS, EMPTY_FILTER)
+    l = ix2.ledger()
+    const byName = (n: string) => l.items.find((i) => i.path.toLowerCase().endsWith(n))!
+    expect(byName('\\code').status).toBe('removed')
+    expect(byName('\\code').freed).toBe(codeSize)
+    expect(byName('main.ts').status).toBe('removed')
+    expect(byName('b.jpg').status).toBe('kept')
+    expect(byName('b.jpg').freed).toBe(0)
+    expect(l.freedBytes).toBe(codeSize) // main.ts not double counted
+    expect(l.pendingBytes).toBe(0)
+    // b.jpg still exists and stays hidden; un-resolving brings it back
+    expect(ix2.view.matched[ix2.findByPath(path.join(root, 'Pictures', 'b.jpg'))]).toBe(0)
+    ix2.setResolved(ix2.findByPath(path.join(root, 'Pictures', 'b.jpg')), false)
+    expect(ix2.view.matched[ix2.findByPath(path.join(root, 'Pictures', 'b.jpg'))]).toBe(1)
+    expect(ix2.ledger().resolvedCount).toBe(2)
   })
 })

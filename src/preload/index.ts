@@ -11,6 +11,7 @@ import type {
   Filter,
   ProgramInfo,
   RankSettings,
+  ResolutionLedger,
   ScanInfo,
   ScanProgress,
   TreeRow,
@@ -30,6 +31,7 @@ export interface Summary {
   extensions: { ext: string; bytes: number; files: number }[]
   drives: { root: string; total: number; free: number }[]
   prefetch: boolean
+  progress: { resolvedCount: number; resolvedBytes: number; freedBytes: number; pendingBytes: number }
 }
 
 export interface StageResult {
@@ -69,6 +71,9 @@ const api = {
   copyText: (p: string) => inv<void>('path:copy', p),
   annotate: (id: number, status: AnnotationStatus | null, note: string) =>
     inv<boolean>('entry:annotate', id, status, note),
+  resolve: (id: number, on: boolean) => inv<boolean>('entry:resolve', id, on),
+  forgetResolution: (p: string) => inv<boolean>('resolutions:forget', p),
+  ledger: () => inv<ResolutionLedger>('resolutions:ledger'),
   thumbnail: (id: number) => inv<string | null>('entry:thumbnail', id),
   thumbnailPath: (p: string) => inv<string | null>('path:thumbnail', p),
 

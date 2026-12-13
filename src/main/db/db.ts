@@ -135,6 +135,16 @@ CREATE TABLE IF NOT EXISTS basket (
   added_at INTEGER NOT NULL
 );
 
+-- Items the user marked as dealt with. Database rows only: marking never touches the file.
+CREATE TABLE IF NOT EXISTS resolutions (
+  path TEXT PRIMARY KEY,           -- lowercase full path
+  display_path TEXT NOT NULL,      -- original-case full path
+  resolved_at INTEGER NOT NULL,
+  size_at_resolve INTEGER NOT NULL,
+  files_at_resolve INTEGER NOT NULL,
+  cat INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -144,7 +154,15 @@ CREATE TABLE IF NOT EXISTS settings (
 export function openDb(file: string): Db {
   const db = new DatabaseSync(file)
   db.exec(SCHEMA)
+  migrate(db)
   return db
+}
+
+/** Columns added after the first release; ALTER only when missing so existing databases keep working. */
+function migrate(db: Db): void {
+  const cols = new Set((db.prepare('PRAGMA table_info(scans)').all() as { name: string }[]).map((c) => c.name))
+  if (!cols.has('free_bytes')) db.exec('ALTER TABLE scans ADD COLUMN free_bytes INTEGER')
+  if (!cols.has('volume_bytes')) db.exec('ALTER TABLE scans ADD COLUMN volume_bytes INTEGER')
 }
 
 export const ID_STRIDE = 4294967296

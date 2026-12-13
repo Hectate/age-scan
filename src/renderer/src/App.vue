@@ -9,6 +9,7 @@ import ProgramsView from './views/ProgramsView.vue'
 import DupesView from './views/DupesView.vue'
 import BasketView from './views/BasketView.vue'
 import SettingsView from './views/SettingsView.vue'
+import ProgressView from './views/ProgressView.vue'
 import DetailsPanel from './components/DetailsPanel.vue'
 
 const app = useApp()
@@ -20,6 +21,7 @@ const tabs: { id: Tab; label: string }[] = [
   { id: 'programs', label: 'Programs' },
   { id: 'dupes', label: 'Duplicates' },
   { id: 'basket', label: 'Archive basket' },
+  { id: 'progress', label: 'Progress' },
   { id: 'scan', label: 'Scan' },
   { id: 'settings', label: 'Settings' },
 ]
@@ -41,6 +43,16 @@ const tabs: { id: Tab; label: string }[] = [
         </button>
       </nav>
       <div class="scaninfo" v-if="app.summary">
+        <span
+          v-if="app.summary.progress.resolvedCount"
+          class="saved"
+          title="Confirmed by a scan after you resolved items (pending: waiting for a rescan)"
+          @click="app.tab = 'progress'"
+        >
+          freed {{ bytes(app.summary.progress.freedBytes) }}<span v-if="app.summary.progress.pendingBytes" class="muted">
+            · {{ bytes(app.summary.progress.pendingBytes) }} pending</span
+          >
+        </span>
         <span>{{ app.summary.info.root }}</span>
         <span class="muted">scanned {{ new Date(app.summary.info.finishedAt ?? 0).toLocaleString() }}</span>
         <span>{{ bytes(app.summary.info.totalBytes) }} in {{ app.summary.info.fileCount.toLocaleString() }} files</span>
@@ -63,6 +75,7 @@ const tabs: { id: Tab; label: string }[] = [
         <ProgramsView v-else-if="app.tab === 'programs'" />
         <DupesView v-else-if="app.tab === 'dupes'" />
         <BasketView v-else-if="app.tab === 'basket'" />
+        <ProgressView v-else-if="app.tab === 'progress'" />
         <SettingsView v-else-if="app.tab === 'settings'" />
       </section>
       <aside class="details" v-if="app.summary && ['tree', 'top', 'programs'].includes(app.tab)">

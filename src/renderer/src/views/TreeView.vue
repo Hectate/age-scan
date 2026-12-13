@@ -24,7 +24,8 @@ const scroller = ref<HTMLElement | null>(null)
 
 const filtered = computed(() => {
   const f = app.filter
-  return !!(f.exts.length || f.categories.length || f.minSize || f.minIdleDays || f.maxIdleDays || f.name.trim() || f.hideKept)
+  const hidingResolved = f.hideResolved && (app.summary?.progress.resolvedCount ?? 0) > 0
+  return !!(f.exts.length || f.categories.length || f.minSize || f.minIdleDays || f.maxIdleDays || f.name.trim() || f.hideKept || hidingResolved)
 })
 
 async function loadChildren(id: number): Promise<void> {
@@ -136,7 +137,7 @@ watch(() => app.version, refresh)
   <FilterBar />
   <div class="grid-head">
     <div>Name <span class="muted">(sorted by stale bytes)</span></div>
-    <div class="num">{{ filtered ? 'Matching' : 'Size' }}</div>
+    <div class="num" :title="filtered ? 'Size of what matches the filter (resolved items excluded)' : ''">{{ filtered ? 'Remaining' : 'Size' }}</div>
     <div class="num" title="size × staleness × category weight">Stale</div>
     <div></div>
     <div class="num" title="Folders: byte-weighted typical last use (hover a row for the newest use inside)">Last used</div>

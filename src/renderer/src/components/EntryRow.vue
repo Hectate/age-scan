@@ -16,13 +16,14 @@ defineEmits<{ toggle: []; select: [] }>()
 </script>
 
 <template>
-  <div class="grid-row" :class="{ sel: selected, kept: row.annotation === 'keep' }" @click="$emit('select')" @dblclick="row.isDir && $emit('toggle')">
+  <div class="grid-row" :class="{ sel: selected, kept: row.annotation === 'keep' || row.resolved }" @click="$emit('select')" @dblclick="row.isDir && $emit('toggle')">
     <div class="name" :style="{ paddingLeft: depth * 16 + 'px' }" :title="row.name">
       <span v-if="showTwisty !== false" class="twisty" @click.stop="$emit('toggle')">{{ row.hasChildren ? (expanded ? '▾' : '▸') : '' }}</span>
       <span class="icon">{{ row.isDir ? '📁' : '📄' }}</span>
       <span>{{ row.name }}</span>
       <span v-if="row.flags & FLAG.DENIED" class="muted" title="Access denied while scanning">🔒</span>
       <span v-if="row.flags & FLAG.REPARSE" class="muted" title="Junction / link (not followed)">↪</span>
+      <span v-if="row.resolved" class="resolved" title="Marked resolved">✔ resolved</span>
       <span v-if="row.annotation === 'keep'" class="muted" title="Marked keep">✔ keep</span>
       <span v-else-if="row.annotation === 'reviewed'" class="muted" title="Marked reviewed">◉</span>
     </div>

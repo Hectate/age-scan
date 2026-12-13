@@ -90,6 +90,7 @@ const topExts = computed(() => app.summary?.extensions.slice(0, 60) ?? [])
       idle ≤ <input v-model.number="f.maxIdleDays" type="number" min="0" style="width: 60px" @change="apply()" /> d
     </label>
     <label><input v-model="f.hideKept" type="checkbox" @change="apply()" /> hide "keep"</label>
+    <label title="Items you marked resolved are left out of sizes and rankings"><input v-model="f.hideResolved" type="checkbox" @change="apply()" /> hide resolved</label>
     <span class="cats">
       <span
         v-for="c in CATEGORIES"
